@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mockup Dashboard Bivariate Choropleth</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Dashboard kabupaten/kota Indonesia</p>
+          <h1>Kemiskinan dan Akses PDAM</h1>
+        </div>
+        <div class="toolbar">
+          <label>
+            Tahun
+            <select id="yearSelect">
+              <option value="2025">2025</option>
+            </select>
+          </label>
+          <button id="resetView" type="button">Reset view</button>
+        </div>
+      </header>
+
+      <section class="summary-grid" aria-label="Ringkasan">
+        <article>
+          <span>Total wilayah</span>
+          <strong id="totalKabkot">-</strong>
+        </article>
+        <article>
+          <span>Rata-rata P0</span>
+          <strong id="avgP0">-</strong>
+        </article>
+        <article>
+          <span>Rata-rata akses PDAM</span>
+          <strong id="avgWater">-</strong>
+        </article>
+        <article>
+          <span>Kategori dominan</span>
+          <strong id="topCategory">-</strong>
+        </article>
+      </section>
+
+      <section class="workspace">
+        <aside class="side-panel">
+          <section class="panel-block">
+            <h2>Legenda 3x3</h2>
+            <div class="legend-title">Akses Air Bersih</div>
+            <div class="legend-axis">
+              <span>Kemiskinan</span>
+              <span>Rendah</span>
+              <span>Sedang</span>
+              <span>Tinggi</span>
+            </div>
+            <div class="legend-grid" id="legendGrid"></div>
+            <p class="legend-note">Merah lebih pekat berarti P0 lebih tinggi. Biru lebih pekat berarti akses PDAM lebih tinggi.</p>
+          </section>
+
+          <section class="panel-block">
+            <h2>Filter</h2>
+            <div class="filter-stack">
+              <label>
+                Provinsi
+                <select id="filterProvince">
+                  <option value="">Semua provinsi</option>
+                </select>
+              </label>
+              <label>
+                Kabupaten/kota
+                <select id="filterKabkot">
+                  <option value="">Semua kabupaten/kota</option>
+                </select>
+              </label>
+              <label>
+                Kategori bivariate
+                <select id="filterBivariate">
+                  <option value="">Semua kategori</option>
+                </select>
+              </label>
+              <label>
+                Kategori kemiskinan
+                <select id="filterPoverty">
+                  <option value="">Semua kategori</option>
+                </select>
+              </label>
+              <label>
+                Kategori akses air bersih
+                <select id="filterWater">
+                  <option value="">Semua kategori</option>
+                </select>
+              </label>
+              <label>
+                Pencilan scatter plot
+                <select id="scatterOutliers">
+                  <option value="exclude">Sembunyikan pencilan</option>
+                  <option value="include">Sertakan pencilan</option>
+                </select>
+              </label>
+              <button id="clearFilters" type="button">Bersihkan filter</button>
+            </div>
+          </section>
+        </aside>
+
+        <section class="main-column">
+          <section class="map-panel" aria-label="Peta bivariate">
+            <div class="map-status" id="mapStatus">Memuat GeoJSON...</div>
+            <svg id="mapSvg" role="img" aria-label="Peta kabupaten/kota Indonesia"></svg>
+            <div class="tooltip" id="tooltip" hidden></div>
+          </section>
+
+          <section class="chart-grid" aria-label="Insight tambahan">
+            <article class="chart-panel">
+              <div class="chart-head">
+                <h2>Distribusi Kombinasi</h2>
+                <span id="barChartNote">-</span>
+              </div>
+              <svg id="categoryChart" role="img" aria-label="Jumlah kabupaten/kota per kategori bivariate"></svg>
+            </article>
+            <article class="chart-panel">
+              <div class="chart-head">
+                <h2>P0 vs Akses Air Bersih</h2>
+                <span id="scatterNote">-</span>
+              </div>
+              <svg id="scatterChart" role="img" aria-label="Scatter plot P0 dan akses air bersih"></svg>
+            </article>
+          </section>
+        </section>
+      </section>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

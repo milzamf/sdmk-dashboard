@@ -28,10 +28,12 @@ const state = {
   waterMode: 'pdam',
   waterCutoffs: [],
   bounds: null,
-  activeCode: null,
+  selectedCode: "",
+  regions: new Map(),
+  zoom: 1,
+  page: 0,
   filters: {
     province: "",
-    kabkot: "",
     bivariate: "",
     poverty: "",
     water: "",
@@ -52,6 +54,28 @@ const filters = {
 };
 const scatterOutliers = document.querySelector("#scatterOutliers");
 const waterIndicator = document.querySelector("#waterIndicator");
+const tableSearch = document.querySelector("#regionSearch");
+const tableSort = document.querySelector("#regionSort");
+const pageSize = 12;
+const mapPaths = new Map();
+let mapProjection;
+let mapSize;
+let mapLayer;
+let outline;
+let marker;
+
+const element = (id) => document.getElementById(id);
+const percent = (value) => Number.isFinite(value) ? `${fmtNumber(value)}%` : "–";
+const selectedRegion = () => state.regions.get(state.selectedCode);
+
+function selectRegion(code, source) {
+  state.selectedCode = code && state.regions.has(code) ? code : "";
+  hideTooltip();
+  updateDashboard();
+  if (source === "table" || (source === "map" && matchMedia("(max-width: 760px)").matches)) {
+    element("overview").scrollIntoView({ block: "start" });
+  }
+}
 
 function waterLabel() {
   return state.waterMode === "layak" ? "Akses air minum layak" : "Akses PDAM";
@@ -78,11 +102,13 @@ function applyWaterIndicator() {
       },
     };
   });
+  state.regions = new Map(state.features.map((feature) => [feature.properties.kode_kabkot, feature]));
   state.outlierBounds = computeOutlierBounds(state.features);
   document.querySelector("#waterLegendTitle").textContent = label;
   document.querySelector("#waterFilterLabel").textContent = `Kategori ${label.toLowerCase()}`;
   document.querySelector("#averageWaterLabel").textContent = `Rata-rata ${label.toLowerCase()}`;
-  document.querySelector("#scatterTitle").textContent = `P0 vs ${label}`;
+  element("scatterTitle").textContent = `Kemiskinan vs ${label.toLowerCase()}`;
+  element("tableWaterLabel").textContent = label;
   document.querySelector("#legendNote").textContent = state.waterMode === "layak"
     ? `Batas kelas air minum layak memakai tertil nasional (${fmtNumber(state.waterCutoffs[0])}% dan ${fmtNumber(state.waterCutoffs[1])}%). Abu-abu berarti data tidak tersedia.`
     : "Merah lebih pekat berarti P0 lebih tinggi. Biru lebih pekat berarti akses PDAM lebih tinggi.";
@@ -110,7 +136,6 @@ function featureMatches(feature) {
   const p = feature.properties;
   return (
     (!state.filters.province || p.nama_provinsi === state.filters.province) &&
-    (!state.filters.kabkot || p.kode_kabkot === state.filters.kabkot) &&
     (!state.filters.bivariate || p.bivariate_code === state.filters.bivariate) &&
     (!state.filters.poverty || p.kategori_kemiskinan === state.filters.poverty) &&
     (!state.filters.water || p.kategori_akses_air_bersih === state.filters.water)
@@ -155,7 +180,7 @@ function computeOutlierBounds(features) {
 }
 
 function isScatterOutlier(feature) {
-  if (!state.outlierBounds) return false;
+  if (!state.outlierBounds || !Number.isFinite(feature.properties.akses_air_bersih_pct)) return false;
   const p = feature.properties;
   const p0 = Number(p.p0);
   const water = Number(p.akses_air_bersih_pct);
@@ -265,52 +290,93 @@ function hideTooltip() {
 }
 
 function renderMap() {
-  const rect = svg.getBoundingClientRect();
-  const width = Math.max(rect.width, 640);
-  const height = Math.max(rect.height, 520);
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  svg.innerHTML = "";
+  const { width, height } = svg.getBoundingClientRect();
+  if (!width || !height) return;
+  if (mapSize?.width !== width || mapSize?.height !== height) {
+    mapSize = { width, height };
+    mapProjection = projector(width, height, state.bounds);
+    mapPaths.clear();
+    mapLayer = document.createElementNS(svg.namespaceURI, "g");
+    outline = document.createElementNS(svg.namespaceURI, "path");
+    outline.classList.add("selection-outline");
+    outline.setAttribute("aria-hidden", "true");
+    marker = document.createElementNS(svg.namespaceURI, "circle");
+    marker.classList.add("selection-marker");
+    marker.setAttribute("aria-hidden", "true");
 
-  const project = projector(width, height, state.bounds);
-  const fragment = document.createDocumentFragment();
-  const activeFilters = hasActiveFilters();
+    state.originalFeatures.forEach((feature, index) => {
+      const { kode_kabkot: code, nama_kabkot: name } = feature.properties;
+      const path = document.createElementNS(svg.namespaceURI, "path");
+      path.setAttribute("d", geometryToPath(feature.geometry, mapProjection));
+      path.setAttribute("data-region", code);
+      path.setAttribute("role", "button");
+      path.setAttribute("aria-label", name);
+      path.classList.add("map-region");
+      path.addEventListener("pointermove", (event) => {
+        if (event.pointerType !== "touch") showTooltip(event, state.regions.get(code));
+      });
+      path.addEventListener("pointerleave", hideTooltip);
+      path.addEventListener("click", () => selectRegion(code, "map"));
+      path.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          selectRegion(code, "map");
+          return;
+        }
+        const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        const nextIndex = (index + step + state.originalFeatures.length) % state.originalFeatures.length;
+        const nextCode = state.originalFeatures[nextIndex].properties.kode_kabkot;
+        path.setAttribute("tabindex", "-1");
+        const next = mapPaths.get(nextCode);
+        next.setAttribute("tabindex", "0");
+        next.focus();
+      });
+      mapPaths.set(code, path);
+      mapLayer.append(path);
+    });
+    svg.replaceChildren(mapLayer, outline, marker);
+  }
 
-  state.features.forEach((feature) => {
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  const selected = selectedRegion();
+  const firstCode = state.originalFeatures[0].properties.kode_kabkot;
+  const currentFocus = document.activeElement?.dataset.region;
+  for (const [code, path] of mapPaths) {
+    const feature = state.regions.get(code);
     const p = feature.properties;
-    const code = p.bivariate_code;
-    path.setAttribute("d", geometryToPath(feature.geometry, project));
-    path.setAttribute("fill", p.color_hex || colors[code] || "#d7e0e8");
-    path.setAttribute("data-code", code || "");
-    path.setAttribute("data-region", p.kode_kabkot);
-    path.classList.add("map-region");
-    const matched = featureMatches(feature);
-    if (activeFilters && !matched) path.classList.add("dimmed");
-    if (activeFilters && matched) path.classList.add("selected-category");
+    const active = code === state.selectedCode;
+    path.setAttribute("fill", p.color_hex || colors[p.bivariate_code] || "#879e99");
+    path.setAttribute("data-code", p.bivariate_code || "");
+    path.setAttribute("aria-pressed", String(active));
+    path.setAttribute("tabindex", code === (currentFocus || state.selectedCode || firstCode) ? "0" : "-1");
+    path.classList.toggle("is-selected", active);
+    path.classList.toggle("outside-filter", !active && hasActiveFilters() && !featureMatches(feature));
+  }
 
-    path.addEventListener("mouseenter", (event) => {
-      state.activeCode = p.kode_kabkot;
-      path.classList.add("active");
-      showTooltip(event, feature);
-    });
-    path.addEventListener("mousemove", (event) => showTooltip(event, feature));
-    path.addEventListener("mouseleave", () => {
-      state.activeCode = null;
-      path.classList.remove("active");
-      hideTooltip();
-    });
-    path.addEventListener("click", () => {
-      if (activeFilters && !matched) return;
-      hideTooltip();
-      state.filters.kabkot = p.kode_kabkot;
-      filters.kabkot.value = p.kode_kabkot;
-      updateDashboard();
-    });
+  let selectedCenter;
+  marker.toggleAttribute("hidden", !selected);
+  if (selected) {
+    const bounds = getBounds([selected]);
+    selectedCenter = mapProjection([(bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2]);
+    marker.setAttribute("cx", selectedCenter[0]);
+    marker.setAttribute("cy", selectedCenter[1]);
+    marker.setAttribute("r", 4.2 / state.zoom);
+    const path = mapPaths.get(state.selectedCode);
+    if (document.activeElement !== path) mapLayer.append(path);
+    outline.setAttribute("d", path.getAttribute("d"));
+  } else {
+    outline.removeAttribute("d");
+  }
 
-    fragment.appendChild(path);
-  });
-
-  svg.appendChild(fragment);
+  const viewWidth = width / state.zoom;
+  const viewHeight = height / state.zoom;
+  const center = state.zoom > 1 && selectedCenter ? selectedCenter : [width / 2, height / 2];
+  const x = Math.max(0, Math.min(width - viewWidth, center[0] - viewWidth / 2));
+  const y = Math.max(0, Math.min(height - viewHeight, center[1] - viewHeight / 2));
+  svg.setAttribute("viewBox", `${x} ${y} ${viewWidth} ${viewHeight}`);
+  element("zoomOut").disabled = state.zoom === 1;
+  element("zoomIn").disabled = state.zoom >= 8;
 }
 
 function renderLegend() {
@@ -329,10 +395,10 @@ function renderLegend() {
       cell.type = "button";
       cell.style.background = colors[code];
       cell.title = code;
-      cell.setAttribute("aria-label", code);
+      cell.setAttribute("aria-label", `Kemiskinan ${row.label.toLowerCase()}, akses air ${["rendah", "sedang", "tinggi"][waterClass - 1]}`);
       cell.addEventListener("click", () => {
         state.filters.bivariate = state.filters.bivariate === code ? "" : code;
-        filters.bivariate.value = state.filters.bivariate;
+        state.page = 0;
         updateDashboard();
       });
       legend.appendChild(cell);
@@ -341,21 +407,56 @@ function renderLegend() {
 }
 
 function renderSummary(features) {
-  const props = features.map((feature) => feature.properties);
+  const feature = selectedRegion();
+  const selected = feature?.properties;
+  element("viewContext").textContent = selected
+    ? `${selected.nama_provinsi} / ${selected.kode_kabkot}`
+    : state.filters.province || "INDONESIA / NASIONAL";
+  element("viewTitle").textContent = selected?.nama_kabkot || "Kemiskinan & akses air";
+  element("viewNote").textContent = selected
+    ? `${selected.nama_provinsi} · Profil kabupaten/kota 2025`
+    : "Peta dan indikator kabupaten/kota · 2025";
+  element("selectionStatus").textContent = selected
+    ? `Terpilih: ${selected.nama_kabkot}`
+    : "Belum ada wilayah terpilih.";
+  element("clearSelection").hidden = !selected;
+  element("focusRegion").hidden = !selected;
+  element("territoryLabel").textContent = selected ? "Pelanggan PDAM" : "Kabupaten/kota";
+  element("povertyLabel").textContent = selected ? "Kemiskinan (P0)" : "Rata-rata kemiskinan (P0)";
+  element("averageWaterLabel").textContent = selected ? waterLabel() : `Rata-rata ${waterLabel().toLowerCase()}`;
+  element("categoryLabel").textContent = selected ? "Kelas bivariat" : "Kelas bivariat dominan";
+
+  if (selected) {
+    const customerTotal = state.rbData[selected.kode_kabkot]?.pelanggan?.Total;
+    element("totalKabkot").textContent = fmtInteger(customerTotal);
+    element("territoryNote").textContent = Number.isFinite(customerTotal) ? "Seluruh jenis pelanggan · RB Tematik" : "Data pelanggan tidak tersedia";
+    element("avgP0").textContent = percent(selected.p0);
+    element("avgWater").textContent = percent(selected.akses_air_bersih_pct);
+    element("waterNote").textContent = Number.isFinite(selected.akses_air_bersih_pct)
+      ? (state.waterMode === "layak" ? "Persentase rumah tangga · RB Tematik" : "Persentase akses PDAM · data awal")
+      : "Data akses air tidak tersedia";
+    element("topCategory").textContent = selected.bivariate_code || "–";
+    element("categoryNote").textContent = selected.kategori_bivariate;
+    return;
+  }
+
+  const props = features.map(({ properties }) => properties);
   const avg = (key) => {
     const values = props.map((p) => p[key]).filter(Number.isFinite);
-    return values.length ? `${fmtNumber(values.reduce((sum, value) => sum + value, 0) / values.length)}%` : "–";
+    return values.length ? percent(values.reduce((sum, value) => sum + value, 0) / values.length) : "–";
   };
   const counts = Object.fromEntries(Object.keys(colors).map((code) => [code, 0]));
   props.forEach((p) => {
     if (p.bivariate_code) counts[p.bivariate_code] += 1;
   });
-  const [topCode, count] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-
-  document.querySelector("#totalKabkot").textContent = fmtInteger(props.length);
-  document.querySelector("#avgP0").textContent = avg("p0");
-  document.querySelector("#avgWater").textContent = avg("akses_air_bersih_pct");
-  document.querySelector("#topCategory").textContent = count ? `${topCode} (${count})` : "–";
+  const [code, count] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  element("totalKabkot").textContent = fmtInteger(props.length);
+  element("territoryNote").textContent = `Dari ${fmtInteger(state.originalFeatures.length)} wilayah pada peta`;
+  element("avgP0").textContent = avg("p0");
+  element("avgWater").textContent = avg("akses_air_bersih_pct");
+  element("waterNote").textContent = `${props.filter((p) => Number.isFinite(p.akses_air_bersih_pct)).length} wilayah dengan data`;
+  element("topCategory").textContent = count ? code : "–";
+  element("categoryNote").textContent = count ? `${count} wilayah dalam kelas ini` : "Tidak ada kelas pada hasil filter";
 }
 
 function renderRbDetails(features) {
@@ -370,7 +471,7 @@ function renderRbDetails(features) {
   const rows = features.map(({ properties }) => state.rbData[properties.kode_kabkot]).filter(Boolean);
   const covered = rows.filter((row) => row.pelanggan);
   const waterCoverage = rows.filter((row) => Number.isFinite(row.airMinumLayak)).length;
-  const selected = features.length === 1 ? features[0].properties : null;
+  const selected = selectedRegion()?.properties;
   title.textContent = selected ? `RB Tematik 2025 · ${selected.nama_kabkot}` : "RB Tematik 2025";
   status.textContent = covered.length === features.length
     ? `Pelanggan dan indikator kemiskinan tersedia untuk ${covered.length} wilayah. Air minum layak tersedia untuk ${waterCoverage} wilayah.`
@@ -409,16 +510,18 @@ function renderFilters() {
   setSelectOptions(filters.province, provinces, "Semua provinsi");
 
   const kabkotPool = state.features
-    .filter((feature) => !state.filters.province || feature.properties.nama_provinsi === state.filters.province)
-    .map((feature) => feature.properties)
+    .filter(({ properties: p }) => !state.filters.province || p.nama_provinsi === state.filters.province || p.kode_kabkot === state.selectedCode)
+    .map(({ properties }) => properties)
     .sort((a, b) => a.nama_kabkot.localeCompare(b.nama_kabkot, "id"));
-  setSelectOptions(filters.kabkot, kabkotPool, "Semua kabupaten/kota", (p) => p.kode_kabkot, (p) => p.nama_kabkot);
+  setSelectOptions(filters.kabkot, kabkotPool, "Pilih wilayah", (p) => p.kode_kabkot, (p) => p.nama_kabkot);
+  filters.kabkot.value = state.selectedCode;
 
-  const bivariates = Object.entries(colors).map(([code]) => {
+  const bivariates = Object.keys(colors).map((code) => {
     const feature = state.features.find((item) => item.properties.bivariate_code === code);
     return { code, label: feature?.properties.kategori_bivariate || code };
   });
   setSelectOptions(filters.bivariate, bivariates, "Semua kategori", (item) => item.code, (item) => `${item.code} · ${item.label}`);
+  filters.bivariate.value = state.filters.bivariate;
 
   const poverty = ["Kemiskinan rendah", "Kemiskinan sedang", "Kemiskinan tinggi"];
   const water = state.waterMode === "pdam"
@@ -430,7 +533,9 @@ function renderFilters() {
 
 function renderLegendActive() {
   document.querySelectorAll(".legend-cell").forEach((cell) => {
-    cell.classList.toggle("active", cell.title === state.filters.bivariate);
+    const active = cell.title === state.filters.bivariate;
+    cell.classList.toggle("active", active);
+    cell.setAttribute("aria-pressed", String(active));
   });
 }
 
@@ -486,33 +591,115 @@ function renderScatterChart(features) {
   const plotUniverse = state.features.filter(canPlot);
   const plotFeatures = features.filter(canPlot);
   const hiddenOutliers = features.filter(hasData).length - plotFeatures.length;
-  const allProps = plotUniverse.map((feature) => feature.properties);
-  const maxX = Math.max(1, ...allProps.map((p) => Number(p.akses_air_bersih_pct || 0)));
-  const maxY = Math.max(1, ...allProps.map((p) => Number(p.p0 || 0)));
+  const selected = selectedRegion();
+  const dots = plotUniverse.filter((feature) => feature !== selected);
+  if (selected && hasData(selected)) dots.push(selected);
+  const allProps = dots.map((feature) => feature.properties);
+  const maxX = Math.ceil(Math.max(1, ...allProps.map((p) => p.akses_air_bersih_pct)) / 10) * 10;
+  const maxY = Math.ceil(Math.max(1, ...allProps.map((p) => p.p0)) / 10) * 10;
   const xScale = (value) => margin.left + (Number(value || 0) / maxX) * innerW;
   const yScale = (value) => margin.top + innerH - (Number(value || 0) / maxY) * innerH;
 
-  [0, 0.5, 1].forEach((tick) => {
+  [0, 0.25, 0.5, 0.75, 1].forEach((tick) => {
     const y = margin.top + innerH - tick * innerH;
-    chart.insertAdjacentHTML("beforeend", `<line class="chart-grid-line" x1="${margin.left}" y1="${y}" x2="${width - margin.right}" y2="${y}" />`);
+    const x = margin.left + tick * innerW;
+    chart.insertAdjacentHTML("beforeend", `
+      <line class="chart-grid-line" x1="${margin.left}" y1="${y}" x2="${width - margin.right}" y2="${y}" />
+      <text class="axis-text" x="${margin.left - 6}" y="${y + 3}" text-anchor="end">${fmtNumber(maxY * tick, 1)}</text>
+      <text class="axis-text" x="${x}" y="${height - 14}" text-anchor="middle">${fmtNumber(maxX * tick, 1)}</text>
+    `);
   });
   chart.insertAdjacentHTML("beforeend", `
-    <text class="axis-text" x="${margin.left}" y="${height - 7}">${waterLabel()} (%)</text>
-    <text class="axis-text" x="4" y="${margin.top + 10}">P0 %</text>
+    <text class="axis-text" x="${width / 2}" y="${height - 2}" text-anchor="middle">${waterLabel()} (%)</text>
+    <text class="axis-text" x="4" y="8">P0 %</text>
   `);
 
   const active = new Set(plotFeatures.map((feature) => feature.properties.kode_kabkot));
-  plotUniverse.forEach((feature) => {
+  for (const feature of dots) {
     const p = feature.properties;
-    const matched = active.has(p.kode_kabkot);
-    const outlier = isScatterOutlier(feature);
-    chart.insertAdjacentHTML("beforeend", `
-      <circle class="scatter-point" cx="${xScale(p.akses_air_bersih_pct)}" cy="${yScale(p.p0)}" r="${outlier ? 5 : matched ? 4 : 2.2}" fill="${p.color_hex}" opacity="${matched ? 0.92 : 0.12}" stroke-dasharray="${outlier ? "2 2" : "0"}" />
-    `);
+    const isSelected = feature === selected;
+    const circle = document.createElementNS(chart.namespaceURI, "circle");
+    circle.classList.add("scatter-point");
+    circle.classList.toggle("is-selected", isSelected);
+    const x = xScale(p.akses_air_bersih_pct);
+    const y = yScale(p.p0);
+    circle.setAttribute("cx", x);
+    circle.setAttribute("cy", y);
+    circle.setAttribute("r", isSelected ? "6" : "3.5");
+    circle.setAttribute("fill", p.color_hex || colors[p.bivariate_code] || "#879e99");
+    circle.setAttribute("opacity", isSelected || active.has(p.kode_kabkot) ? "1" : "0.2");
+    const label = `${p.nama_kabkot} · P0 ${percent(p.p0)} · ${waterLabel()} ${percent(p.akses_air_bersih_pct)}`;
+    const tip = document.createElementNS(chart.namespaceURI, "title");
+    tip.textContent = label;
+    circle.append(tip);
+    circle.addEventListener("click", () => selectRegion(p.kode_kabkot, "table"));
+    chart.append(circle);
+  }
+  const missing = features.length - features.filter(hasData).length;
+  const note = [`${plotFeatures.length} titik`];
+  if (hiddenOutliers) note.push(`${hiddenOutliers} pencilan disembunyikan`);
+  if (missing) note.push(`${missing} tanpa data`);
+  if (selected && !canPlot(selected) && hasData(selected)) note.push("Wilayah terpilih tetap ditampilkan");
+  element("scatterNote").textContent = note.join(" · ");
+}
+
+function tableRecords() {
+  const query = tableSearch.value.toLocaleLowerCase("id").trim();
+  const records = filteredFeatures().map(({ properties }) => properties)
+    .filter((p) => `${p.nama_kabkot} ${p.nama_provinsi} ${p.kode_kabkot}`.toLocaleLowerCase("id").includes(query));
+  const sortKey = { poverty: "p0", water: "akses_air_bersih_pct" }[tableSort.value];
+  return records.sort((a, b) => {
+    if (sortKey && a[sortKey] !== b[sortKey]) {
+      return (b[sortKey] ?? -Infinity) - (a[sortKey] ?? -Infinity);
+    }
+    return a.nama_kabkot.localeCompare(b.nama_kabkot, "id");
   });
-  document.querySelector("#scatterNote").textContent = shouldIncludeOutliers
-    ? "termasuk pencilan"
-    : `${hiddenOutliers} pencilan disembunyikan`;
+}
+
+function renderTable() {
+  const records = tableRecords();
+  const lastPage = Math.max(0, Math.ceil(records.length / pageSize) - 1);
+  state.page = Math.min(state.page, lastPage);
+  const start = state.page * pageSize;
+  const body = element("regionRows");
+  body.replaceChildren();
+  for (const p of records.slice(start, start + pageSize)) {
+    const row = body.insertRow();
+    const active = p.kode_kabkot === state.selectedCode;
+    row.classList.toggle("active-row", active);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "text-button";
+    button.textContent = p.nama_kabkot;
+    button.setAttribute("aria-pressed", String(active));
+    button.addEventListener("click", () => selectRegion(p.kode_kabkot, "table"));
+    row.insertCell().append(button);
+    for (const value of [p.nama_provinsi, percent(p.p0), percent(p.akses_air_bersih_pct), p.bivariate_code || "–"]) {
+      row.insertCell().textContent = value;
+    }
+  }
+  element("tableStatus").textContent = records.length
+    ? `${start + 1}–${Math.min(start + pageSize, records.length)} dari ${records.length} wilayah`
+    : "Tidak ada wilayah yang cocok.";
+  element("previousPage").disabled = state.page === 0;
+  element("nextPage").disabled = state.page >= lastPage;
+  element("downloadCsv").disabled = !records.length;
+}
+
+function downloadCsv() {
+  const records = tableRecords();
+  if (!records.length) return;
+  const headings = ["Kode", "Kabupaten/kota", "Provinsi", "P0 (%)", `${waterLabel()} (%)`, "Kelas bivariat"];
+  const rows = records.map((p) => [
+    p.kode_kabkot, p.nama_kabkot, p.nama_provinsi, p.p0, p.akses_air_bersih_pct, p.bivariate_code,
+  ]);
+  const csv = [headings, ...rows].map((row) => row.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `atlas-kabupaten-kota-2025-${state.waterMode}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function updateDashboard() {
@@ -521,11 +708,15 @@ function updateDashboard() {
   renderLegendActive();
   const features = filteredFeatures();
   renderSummary(features);
-  renderRbDetails(features);
+  renderRbDetails(selectedRegion() ? [selectedRegion()] : features);
   renderMap();
   renderCategoryChart(features);
   renderScatterChart(features);
-  statusEl.textContent = `${features.length} dari ${state.features.length} kab/kota`;
+  renderTable();
+  const selected = selectedRegion()?.properties.nama_kabkot;
+  statusEl.textContent = selected
+    ? `${selected} terpilih · ${features.length} wilayah dalam cakupan filter`
+    : `${features.length} dari ${state.features.length} kabupaten/kota`;
 }
 
 async function init() {
@@ -538,8 +729,9 @@ async function init() {
   const [geometry, rb] = await Promise.allSettled([fetchJson(GEOJSON_URL), fetchJson(RB_DATA_URL)]);
   if (geometry.status === "rejected") throw geometry.reason;
   state.originalFeatures = geometry.value.features;
+  if (!state.originalFeatures?.length) throw new Error("Peta tidak berisi data wilayah.");
   state.bounds = getBounds(state.originalFeatures);
-  if (rb.status === "fulfilled") {
+  if (rb.status === "fulfilled" && rb.value && typeof rb.value === "object" && !Array.isArray(rb.value)) {
     state.rbData = rb.value;
     const rates = Object.values(state.rbData).map((row) => row.airMinumLayak);
     state.waterCutoffs = [quantile(rates, 1 / 3), quantile(rates, 2 / 3)];
@@ -548,8 +740,20 @@ async function init() {
   applyWaterIndicator();
 }
 
-document.querySelector("#resetView").addEventListener("click", () => {
-  Object.keys(state.filters).forEach((key) => state.filters[key] = "");
+function clearFilters() {
+  Object.keys(state.filters).forEach((key) => {
+    state.filters[key] = "";
+    filters[key].value = "";
+  });
+  state.page = 0;
+}
+
+element("resetView").addEventListener("click", () => {
+  clearFilters();
+  state.selectedCode = "";
+  state.zoom = 1;
+  tableSearch.value = "";
+  tableSort.value = "name";
   state.waterMode = waterIndicator.value = "pdam";
   state.scatterOutliers = scatterOutliers.value = "exclude";
   if (state.originalFeatures.length) applyWaterIndicator();
@@ -558,35 +762,78 @@ document.querySelector("#resetView").addEventListener("click", () => {
 waterIndicator.addEventListener("change", () => {
   state.waterMode = waterIndicator.value;
   state.filters.bivariate = state.filters.water = "";
+  filters.bivariate.value = filters.water.value = "";
+  state.page = 0;
   applyWaterIndicator();
 });
 
-document.querySelector("#clearFilters").addEventListener("click", () => {
-  Object.keys(state.filters).forEach((key) => state.filters[key] = "");
+element("clearFilters").addEventListener("click", () => {
+  clearFilters();
   updateDashboard();
 });
-
-scatterOutliers.addEventListener("change", () => {
-  state.scatterOutliers = scatterOutliers.value;
-  updateDashboard();
+element("clearSelection").addEventListener("click", () => {
+  state.zoom = 1;
+  selectRegion("");
 });
+filters.kabkot.addEventListener("change", () => selectRegion(filters.kabkot.value));
 
-Object.entries(filters).forEach(([key, select]) => {
-  select.addEventListener("change", () => {
-    state.filters[key] = select.value;
-    if (key === "province") {
-      state.filters.kabkot = "";
-      filters.kabkot.value = "";
+for (const key of Object.keys(state.filters)) {
+  filters[key].addEventListener("change", () => {
+    state.filters[key] = filters[key].value;
+    state.page = 0;
+    const selected = selectedRegion();
+    if (key === "province" && selected && state.filters.province && selected.properties.nama_provinsi !== state.filters.province) {
+      state.selectedCode = "";
+      state.zoom = 1;
     }
     updateDashboard();
   });
+}
+
+scatterOutliers.addEventListener("change", () => {
+  state.scatterOutliers = scatterOutliers.value;
+  if (state.originalFeatures.length) renderScatterChart(filteredFeatures());
 });
 
-window.addEventListener("resize", () => {
-  if (state.features.length) updateDashboard();
+function setZoom(zoom) {
+  state.zoom = Math.min(8, Math.max(1, zoom));
+  if (state.originalFeatures.length) renderMap();
+}
+element("zoomOut").addEventListener("click", () => setZoom(state.zoom / 2));
+element("zoomIn").addEventListener("click", () => setZoom(state.zoom * 2));
+element("fitMap").addEventListener("click", () => setZoom(1));
+element("focusRegion").addEventListener("click", () => setZoom(4));
+
+function resetTablePage() {
+  state.page = 0;
+  if (state.originalFeatures.length) renderTable();
+}
+tableSearch.addEventListener("input", resetTablePage);
+tableSort.addEventListener("change", resetTablePage);
+element("previousPage").addEventListener("click", () => {
+  state.page -= 1;
+  renderTable();
 });
+element("nextPage").addEventListener("click", () => {
+  state.page += 1;
+  renderTable();
+});
+element("downloadCsv").addEventListener("click", downloadCsv);
+
+const chartObserver = new ResizeObserver(() => {
+  if (!state.originalFeatures.length) return;
+  renderMap();
+  const features = filteredFeatures();
+  renderCategoryChart(features);
+  renderScatterChart(features);
+});
+chartObserver.observe(svg);
+chartObserver.observe(element("categoryChart"));
+chartObserver.observe(element("scatterChart"));
 
 init().catch((error) => {
   statusEl.textContent = error.message;
-  statusEl.style.color = "#c93434";
+  statusEl.style.color = "#a02727";
+  element("rbStatus").textContent = "Data wilayah tidak dapat dimuat.";
+  element("tableStatus").textContent = "Data wilayah tidak dapat dimuat.";
 });

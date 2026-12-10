@@ -403,3 +403,49 @@ h2 {
     min-height: 520px;
   }
 }
+
+.rb-panel p,
+.rb-panel dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.rb-panel dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin-bottom: 0;
+}
+
+.rb-panel dl > div {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.rb-panel dd {
+  margin: 4px 0 0;
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .app-shell {
+    padding: 12px;
+  }
+
+  .summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .main-column {
+    grid-template-rows: minmax(360px, auto) auto;
+  }
+
+  .map-panel,
+  #mapSvg {
+    min-height: 360px;
+  }
+
+  .toolbar select {
+    max-width: 100%;
+  }
+}

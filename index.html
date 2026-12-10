@@ -20,6 +20,13 @@
               <option value="2025">2025</option>
             </select>
           </label>
+          <label>
+            Indikator air
+            <select id="waterIndicator" disabled>
+              <option value="pdam">Akses PDAM (data awal)</option>
+              <option value="layak">Akses air minum layak (RB Tematik)</option>
+            </select>
+          </label>
           <button id="resetView" type="button">Reset view</button>
         </div>
       </header>
@@ -34,7 +41,7 @@
           <strong id="avgP0">-</strong>
         </article>
         <article>
-          <span>Rata-rata akses PDAM</span>
+          <span id="averageWaterLabel">Rata-rata akses PDAM</span>
           <strong id="avgWater">-</strong>
         </article>
         <article>
@@ -47,7 +54,7 @@
         <aside class="side-panel">
           <section class="panel-block">
             <h2>Legenda 3x3</h2>
-            <div class="legend-title">Akses Air Bersih</div>
+            <div class="legend-title" id="waterLegendTitle">Akses PDAM</div>
             <div class="legend-axis">
               <span>Kemiskinan</span>
               <span>Rendah</span>
@@ -55,7 +62,7 @@
               <span>Tinggi</span>
             </div>
             <div class="legend-grid" id="legendGrid"></div>
-            <p class="legend-note">Merah lebih pekat berarti P0 lebih tinggi. Biru lebih pekat berarti akses PDAM lebih tinggi.</p>
+            <p class="legend-note" id="legendNote">Merah lebih pekat berarti P0 lebih tinggi. Biru lebih pekat berarti akses PDAM lebih tinggi.</p>
           </section>
 
           <section class="panel-block">
@@ -86,7 +93,7 @@
                 </select>
               </label>
               <label>
-                Kategori akses air bersih
+                <span id="waterFilterLabel">Kategori akses PDAM</span>
                 <select id="filterWater">
                   <option value="">Semua kategori</option>
                 </select>
@@ -120,11 +127,16 @@
             </article>
             <article class="chart-panel">
               <div class="chart-head">
-                <h2>P0 vs Akses Air Bersih</h2>
+                <h2 id="scatterTitle">P0 vs Akses PDAM</h2>
                 <span id="scatterNote">-</span>
               </div>
-              <svg id="scatterChart" role="img" aria-label="Scatter plot P0 dan akses air bersih"></svg>
+              <svg id="scatterChart" role="img" aria-labelledby="scatterTitle"></svg>
             </article>
+          </section>
+          <section class="panel-block rb-panel" aria-labelledby="rbTitle">
+            <h2 id="rbTitle">RB Tematik 2025</h2>
+            <p id="rbStatus">Memuat data RB Tematik…</p>
+            <dl id="rbDetails"></dl>
           </section>
         </section>
       </section>

@@ -7,7 +7,7 @@
   --teal: #086655;
   --teal-dark: #132a2c;
   --mint: #d9eee5;
-  --map-bg: #dcece8;
+  --map-bg: #182531;
   --focus: #087963;
   --white: #fff;
   font-family: Inter, system-ui, sans-serif;
@@ -56,14 +56,24 @@ h1 { font-size: clamp(29px, 4vw, 52px); line-height: 1.03; font-weight: 800; let
 .card-head p, .controls header p, .detail-heading p { margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .atlas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(242px, 285px); gap: 17px; }
 .map-card { display: flex; flex-direction: column; }
-.map-canvas { position: relative; flex: 1; min-height: 426px; background: var(--map-bg); overflow: hidden; }
+.map-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 426px;
+  background:
+    linear-gradient(90deg, #ffffff0e 1px, transparent 1px),
+    linear-gradient(#ffffff0e 1px, transparent 1px),
+    radial-gradient(ellipse at 26% 16%, #294559, var(--map-bg) 66%);
+  background-size: 42px 42px, 42px 42px, 100% 100%;
+  overflow: hidden;
+}
 #mapSvg { position: absolute; display: block; width: 100%; height: 100%; }
-.map-region { stroke: #f1f7f3; stroke-width: .7; vector-effect: non-scaling-stroke; cursor: pointer; }
-.map-region.outside-filter { opacity: .32; }
-.map-region:hover, .map-region:focus-visible { stroke: #122e33; stroke-width: 1.8; outline: none; }
-.map-region.is-selected { opacity: 1; stroke: #082e31; stroke-width: 2.5; paint-order: stroke; }
-.selection-marker { fill: #123a32; stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
-.selection-outline { fill: none; stroke: white; stroke-width: .8; vector-effect: non-scaling-stroke; pointer-events: none; }
+.map-region { stroke: #182531bf; stroke-width: .75; vector-effect: non-scaling-stroke; cursor: pointer; transition: opacity 130ms ease; }
+.map-region.is-dimmed { opacity: .22; filter: blur(.55px) grayscale(.65); }
+.map-region:hover, .map-region:focus-visible { opacity: 1; filter: none; stroke: #fff; stroke-width: 1.55; outline: none; }
+.map-region.is-selected { opacity: 1; stroke: #fff; stroke-width: 2; }
+.selection-marker { fill: #fff; stroke: #142d35; stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+.selection-outline { fill: none; stroke: #fff; stroke-width: 1; filter: drop-shadow(0 0 3px #fff); vector-effect: non-scaling-stroke; pointer-events: none; }
 .map-actions { position: absolute; right: 12px; bottom: 12px; display: flex; border: 1px solid #c6d9d1; border-radius: 8px; background: #fff; box-shadow: 0 3px 12px #17382c15; }
 .map-actions button { border: 0; border-radius: 7px; background: transparent; color: var(--ink); min-width: 34px; min-height: 35px; padding: 0 8px; font-weight: 700; }
 .map-actions button:hover { background: #e6f5ed; }

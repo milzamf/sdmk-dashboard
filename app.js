@@ -292,9 +292,15 @@ function hideTooltip() {
 function renderMap() {
   const { width, height } = svg.getBoundingClientRect();
   if (!width || !height) return;
-  if (mapSize?.width !== width || mapSize?.height !== height) {
-    mapSize = { width, height };
-    mapProjection = projector(width, height, state.bounds);
+  const province = state.filters.province;
+  const visibleRegions = province
+    ? state.originalFeatures.filter(({ properties }) => properties.nama_provinsi === province)
+    : state.originalFeatures;
+  if (!visibleRegions.length) return;
+  if (mapSize?.width !== width || mapSize?.height !== height || mapSize?.province !== province) {
+    mapSize = { width, height, province };
+    const bounds = province ? getBounds(visibleRegions) : state.bounds;
+    mapProjection = projector(width, height, bounds);
     mapPaths.clear();
     mapLayer = document.createElementNS(svg.namespaceURI, "g");
     outline = document.createElementNS(svg.namespaceURI, "path");
@@ -304,7 +310,7 @@ function renderMap() {
     marker.classList.add("selection-marker");
     marker.setAttribute("aria-hidden", "true");
 
-    state.originalFeatures.forEach((feature, index) => {
+    visibleRegions.forEach((feature, index) => {
       const { kode_kabkot: code, nama_kabkot: name } = feature.properties;
       const path = document.createElementNS(svg.namespaceURI, "path");
       path.setAttribute("d", geometryToPath(feature.geometry, mapProjection));
@@ -326,8 +332,8 @@ function renderMap() {
         const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
         if (!step) return;
         event.preventDefault();
-        const nextIndex = (index + step + state.originalFeatures.length) % state.originalFeatures.length;
-        const nextCode = state.originalFeatures[nextIndex].properties.kode_kabkot;
+        const nextIndex = (index + step + visibleRegions.length) % visibleRegions.length;
+        const nextCode = visibleRegions[nextIndex].properties.kode_kabkot;
         path.setAttribute("tabindex", "-1");
         const next = mapPaths.get(nextCode);
         next.setAttribute("tabindex", "0");
@@ -340,8 +346,9 @@ function renderMap() {
   }
 
   const selected = selectedRegion();
-  const firstCode = state.originalFeatures[0].properties.kode_kabkot;
+  const firstCode = visibleRegions[0].properties.kode_kabkot;
   const currentFocus = document.activeElement?.dataset.region;
+  const tabCode = [currentFocus, state.selectedCode, firstCode].find((code) => mapPaths.has(code));
   for (const [code, path] of mapPaths) {
     const feature = state.regions.get(code);
     const p = feature.properties;
@@ -349,22 +356,23 @@ function renderMap() {
     path.setAttribute("fill", p.color_hex || colors[p.bivariate_code] || "#879e99");
     path.setAttribute("data-code", p.bivariate_code || "");
     path.setAttribute("aria-pressed", String(active));
-    path.setAttribute("tabindex", code === (currentFocus || state.selectedCode || firstCode) ? "0" : "-1");
+    path.setAttribute("tabindex", code === tabCode ? "0" : "-1");
     path.classList.toggle("is-selected", active);
-    path.classList.toggle("outside-filter", !active && hasActiveFilters() && !featureMatches(feature));
+    const dimmed = !active && (Boolean(selected) || (hasActiveFilters() && !featureMatches(feature)));
+    path.classList.toggle("is-dimmed", dimmed);
   }
 
   let selectedCenter;
-  marker.toggleAttribute("hidden", !selected);
-  if (selected) {
+  const selectedPath = selected && mapPaths.get(state.selectedCode);
+  marker.toggleAttribute("hidden", !selectedPath);
+  if (selectedPath) {
     const bounds = getBounds([selected]);
     selectedCenter = mapProjection([(bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2]);
     marker.setAttribute("cx", selectedCenter[0]);
     marker.setAttribute("cy", selectedCenter[1]);
     marker.setAttribute("r", 4.2 / state.zoom);
-    const path = mapPaths.get(state.selectedCode);
-    if (document.activeElement !== path) mapLayer.append(path);
-    outline.setAttribute("d", path.getAttribute("d"));
+    if (document.activeElement !== selectedPath) mapLayer.append(selectedPath);
+    outline.setAttribute("d", selectedPath.getAttribute("d"));
   } else {
     outline.removeAttribute("d");
   }
@@ -412,10 +420,10 @@ function renderSummary(features) {
   element("viewContext").textContent = selected
     ? `${selected.nama_provinsi} / ${selected.kode_kabkot}`
     : state.filters.province || "INDONESIA / NASIONAL";
-  element("viewTitle").textContent = selected?.nama_kabkot || "Kemiskinan & akses air";
+  element("viewTitle").textContent = selected?.nama_kabkot || state.filters.province || "Kemiskinan dan Akses PDAM";
   element("viewNote").textContent = selected
     ? `${selected.nama_provinsi} · Profil kabupaten/kota 2025`
-    : "Peta dan indikator kabupaten/kota · 2025";
+    : "Kemiskinan dan akses PDAM menurut kabupaten/kota · 2025";
   element("selectionStatus").textContent = selected
     ? `Terpilih: ${selected.nama_kabkot}`
     : "Belum ada wilayah terpilih.";
@@ -697,7 +705,7 @@ function downloadCsv() {
   const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `atlas-kabupaten-kota-2025-${state.waterMode}.csv`;
+  link.download = `kemiskinan-akses-air-2025-${state.waterMode}.csv`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -714,9 +722,14 @@ function updateDashboard() {
   renderScatterChart(features);
   renderTable();
   const selected = selectedRegion()?.properties.nama_kabkot;
+  const province = state.filters.province;
+  const scope = province || "Indonesia";
+  const visibleCount = province
+    ? state.originalFeatures.filter(({ properties }) => properties.nama_provinsi === province).length
+    : state.originalFeatures.length;
   statusEl.textContent = selected
-    ? `${selected} terpilih · ${features.length} wilayah dalam cakupan filter`
-    : `${features.length} dari ${state.features.length} kabupaten/kota`;
+    ? `${selected} terpilih · ${scope}`
+    : `${scope} · ${features.length} dari ${visibleCount} kabupaten/kota`;
 }
 
 async function init() {
@@ -769,6 +782,7 @@ waterIndicator.addEventListener("change", () => {
 
 element("clearFilters").addEventListener("click", () => {
   clearFilters();
+  state.zoom = 1;
   updateDashboard();
 });
 element("clearSelection").addEventListener("click", () => {
@@ -781,10 +795,12 @@ for (const key of Object.keys(state.filters)) {
   filters[key].addEventListener("change", () => {
     state.filters[key] = filters[key].value;
     state.page = 0;
-    const selected = selectedRegion();
-    if (key === "province" && selected && state.filters.province && selected.properties.nama_provinsi !== state.filters.province) {
-      state.selectedCode = "";
+    if (key === "province") {
       state.zoom = 1;
+      const selected = selectedRegion();
+      if (selected && state.filters.province && selected.properties.nama_provinsi !== state.filters.province) {
+        state.selectedCode = "";
+      }
     }
     updateDashboard();
   });
@@ -801,7 +817,13 @@ function setZoom(zoom) {
 }
 element("zoomOut").addEventListener("click", () => setZoom(state.zoom / 2));
 element("zoomIn").addEventListener("click", () => setZoom(state.zoom * 2));
-element("fitMap").addEventListener("click", () => setZoom(1));
+element("fitMap").addEventListener("click", () => {
+  state.filters.province = filters.province.value = "";
+  state.selectedCode = "";
+  state.zoom = 1;
+  state.page = 0;
+  updateDashboard();
+});
 element("focusRegion").addEventListener("click", () => setZoom(4));
 
 function resetTablePage() {
